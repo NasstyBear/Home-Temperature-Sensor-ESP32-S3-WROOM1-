@@ -1,0 +1,104 @@
+#include <WiFi.h>
+#include <WebServer.h>
+#include <Wire.h>
+#include <Adafruit_Sensor.h>
+#include <Adafruit_AHTX0.h>
+#include <Adafruit_BMP280.h>
+
+// --- Wi-Fi Credentials ---
+const char* ssid     = "YOUR_WIFI_SSID";     // Change this to your Wi-Fi name
+const char* password = "YOUR_WIFI_PASSWORD"; // Change this to your Wi-Fi password
+
+// --- Pin Definitions --- 
+#define I2C_SDA 8
+#define I2C_SCL 9
+
+// --- Sensor & Server Instances ---
+Adafruit_AHTX0 aht;
+Adafruit_BMP280 bmp;
+WebServer server(80); // Server listening on standard HTTP port 80
+
+// Global variables to cache sensor data
+float temp_aht_val = 0.0;
+float humidity_val = 0.0;
+float pressure_val = 0.0;
+unsigned long last_read_time = 0;
+
+// --- Function to Handle Web Browser Requests ---
+void handleRoot() {
+  // Simple HTML webpage with automated auto-refresh every 5 seconds
+  String html = "<!DOCTYPE html><html><head>";
+  html += "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">";
+  html += "<meta http-equiv=\"refresh\" content=\"5\">"; // Auto-refresh tag
+  html += "<title>ESP32-S3 Weather Station</title>";
+  html += "<style>body{font-family:Arial; text-align:center; margin-top:50px; background:#f4f4f9; color:#333;}";
+  html += ".card{display:inline-block; padding:20px; background:#fff; border-radius:10px; box-shadow:0 4px 8px rgba(0,0,0,0.1); margin:10px; min-width:200px;}";
+  html += "h1{color:#4A90E2;} .val{font-size:24px; font-weight:bold; margin-top:10px; color:#2C3E50;}</style>";
+  html += "</head><body>";
+  html += "<h1>Home Temperature Sensor</h1>"; //Change this if you want to rename the Temperature Sensor
+  
+  // Card for Temperature
+  html += "<div class=\"card\"><h3>Temperature</h3><div class=\"val\">" + String(temp_aht_val, 2) + " &deg;C</div></div>";
+  // Card for Humidity
+  html += "<div class=\"card\"><h3>Humidity</h3><div class=\"val\">" + String(humidity_val, 2) + " %</div></div>";
+  // Card for Barometric Pressure
+  html += "<div class=\"card\"><h3>Pressure</h3><div class=\"val\">" + String(pressure_val, 2) + " mbar</div></div>";
+  
+  html += "</body></html>";
+  
+  server.send(200, "text/html", html);
+}
+
+void setup() {
+  Serial.begin(115200);
+  while (!Serial) delay(10);
+
+  Serial.println("\n--- Initializing I2C & Sensors ---");
+  Wire.begin(I2C_SDA, I2C_SCL);
+
+  if (!aht.begin()) Serial.println("AHT20 not found!");
+  if (!bmp.begin(0x76) && !bmp.begin(0x77)) Serial.println("BMP280 not found!");
+
+  // --- Connect to Wi-Fi ---
+  Serial.print("Connecting to Wi-Fi: ");
+  Serial.println(ssid);
+  WiFi.begin(ssid, password);
+
+  // Blink or print dots while waiting for connection
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+
+  // Connection Successful
+  Serial.println("\nWi-Fi Connected!");
+  Serial.print("Local IP Address: ");
+  Serial.println(WiFi.localIP()); // <-- THIS IS THE URL FOR YOUR BROWSER
+
+  // --- Start Web Server ---
+  server.on("/", handleRoot); // Serve the HTML page when someone visits the root IP
+  server.begin();
+  Serial.println("HTTP Web Server Started.");
+}
+
+void loop() {
+  // Let the server look for and handle incoming browser connections
+  server.handleClient();
+
+  // Read sensors every 10 seconds (non-blocking style, replacing 'delay')
+  if (millis() - last_read_time >= 10000) {
+    last_read_time = millis();
+
+    sensors_event_t humidity, temp_aht;
+    aht.getEvent(&humidity, &temp_aht);
+
+    temp_aht_val = temp_aht.temperature;
+    humidity_val = humidity.relative_humidity;
+    pressure_val = bmp.readPressure() / 100.0; //Converts to mbar (millibar)
+
+    // Optional local debug output
+    Serial.print("Updated Data -> T: "); Serial.print(temp_aht_val);
+    Serial.print(" C, H: "); Serial.print(humidity_val);
+    Serial.print(" %, P: "); Serial.print(pressure_val); Serial.println(" mbar");
+  }
+}
